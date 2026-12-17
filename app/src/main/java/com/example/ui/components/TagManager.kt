@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,8 +60,8 @@ fun TagManager(
     customTags: List<TagEntity> = emptyList(),
     onCreateCustomTag: ((name: String, colorIndex: Int) -> Unit)? = null
 ) {
-    var newTagInput by remember { mutableStateOf("") }
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var newTagInput by rememberSaveable { mutableStateOf("") }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     val defaultSuggestions = listOf("Work", "Personal", "Ideas", "Project", "Urgent", "Study", "Finance")
 
     if (showCreateDialog && onCreateCustomTag != null) {

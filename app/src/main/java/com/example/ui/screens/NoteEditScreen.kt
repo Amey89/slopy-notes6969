@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -73,8 +74,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -126,21 +131,30 @@ fun NoteEditScreen(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var title by remember { mutableStateOf(initialNote?.title ?: "") }
-    var content by remember { mutableStateOf(TextFieldValue(initialNote?.content ?: "")) }
-    var isStarred by remember { mutableStateOf(initialNote?.isStarred ?: false) }
-    var colorIndex by remember { mutableStateOf(initialNote?.colorIndex ?: 0) }
+    var title by rememberSaveable { mutableStateOf(initialNote?.title ?: "") }
+    var content by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialNote?.content ?: ""))
+    }
+    var isStarred by rememberSaveable { mutableStateOf(initialNote?.isStarred ?: false) }
+    var colorIndex by rememberSaveable { mutableIntStateOf(initialNote?.colorIndex ?: 0) }
 
-    var selectedFolderIds by remember {
+    var selectedFolderIds by rememberSaveable(
+        stateSaver = Saver<Set<Long>, LongArray>(
+            save = { it.toLongArray() },
+            restore = { it.toSet() }
+        )
+    ) {
         mutableStateOf(
             if (initialNote?.folderId != null) setOf(initialNote.folderId)
             else if (defaultFolderId != null) setOf(defaultFolderId)
             else emptySet()
         )
     }
+    var foldersLoaded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(initialNote?.id) {
-        if (initialNote != null && viewModel != null) {
+        if (!foldersLoaded && initialNote != null && viewModel != null) {
+            foldersLoaded = true
             val crossRefIds = viewModel.getFolderIdsForNote(initialNote.id)
             if (crossRefIds.isNotEmpty()) {
                 selectedFolderIds = (selectedFolderIds + crossRefIds).toSet()
@@ -148,20 +162,25 @@ fun NoteEditScreen(
         }
     }
 
-    var tags by remember {
+    var tags by rememberSaveable(
+        stateSaver = listSaver(save = { it }, restore = { it })
+    ) {
         mutableStateOf(
             initialNote?.tags?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
         )
     }
-    var imagePaths by remember {
+    var imagePaths by rememberSaveable(
+        stateSaver = listSaver(save = { it }, restore = { it })
+    ) {
         mutableStateOf(
             initialNote?.imageUris?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() } ?: emptyList()
         )
     }
 
-    var isPreviewMode by remember { mutableStateOf(false) }
-    var activeToolSection by remember { mutableStateOf(NoteToolSection.NONE) }
-    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var isPreviewMode by rememberSaveable { mutableStateOf(false) }
+    var activeToolSection by rememberSaveable { mutableStateOf(NoteToolSection.NONE) }
+    var showCreateFolderDialog by rememberSaveable { mutableStateOf(false) }
+    var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
 
     val isDark = isSystemInDarkTheme()
     val palette = if (isDark) NoteAccentColorsDark else NoteAccentColorsLight
@@ -385,9 +404,13 @@ fun NoteEditScreen(
                 val titleFocusRequester = remember { FocusRequester() }
                 val contentFocusRequester = remember { FocusRequester() }
                 val keyboardController = LocalSoftwareKeyboardController.current
+                var prevPreviewMode by remember { mutableStateOf(isPreviewMode) }
 
                 LaunchedEffect(isPreviewMode) {
-                    if (!isPreviewMode) {
+                    val toggledBackFromPreview = prevPreviewMode && !isPreviewMode
+                    prevPreviewMode = isPreviewMode
+                    if (!isPreviewMode && (!hasRequestedInitialFocus || toggledBackFromPreview)) {
+                        hasRequestedInitialFocus = true
                         delay(100)
                         try {
                             contentFocusRequester.requestFocus()
@@ -457,7 +480,7 @@ fun NoteEditScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 280.dp)
+                            .defaultMinSize(minHeight = 180.dp)
                             .focusRequester(contentFocusRequester)
                     )
                 } else {
@@ -512,6 +535,8 @@ fun NoteEditScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .verticalScroll(rememberScrollState())
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {

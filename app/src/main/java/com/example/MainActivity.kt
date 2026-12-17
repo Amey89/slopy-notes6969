@@ -1,9 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,28 +17,24 @@ import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import android.app.Activity
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import com.example.data.model.NoteEntity
-import com.example.data.model.TaskWithSubtasks
 import com.example.ui.components.QuickShareLinkSheet
+import com.example.ui.model.PendingSharePayload
+import com.example.ui.model.Screen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NoteEditScreen
 import com.example.ui.screens.SettingsScreen
@@ -43,19 +42,6 @@ import com.example.ui.screens.TaskEditScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.appBackground
 import com.example.ui.viewmodel.NotesTasksViewModel
-
-sealed interface Screen {
-    data object Home : Screen
-    data class NoteEdit(val note: NoteEntity?) : Screen
-    data class TaskEdit(val taskWithSubtasks: TaskWithSubtasks?) : Screen
-    data object Settings : Screen
-}
-
-data class PendingSharePayload(
-    val sharedText: String,
-    val subject: String?,
-    val sourcePackage: String?
-)
 
 class MainActivity : ComponentActivity() {
 
@@ -65,7 +51,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        intentState.value = intent
+        if (savedInstanceState == null) {
+            intentState.value = intent
+        }
 
         setContent {
             val darkModeSetting by viewModel.darkModeSetting.collectAsState()
@@ -121,8 +109,43 @@ fun MainAppNav(
     referrerHost: String? = null,
     onReturnToBrowsing: () -> Unit = {}
 ) {
-    var currentScreen by remember { mutableStateOf<Screen>(Screen.Home) }
-    var pendingSharePayload by remember { mutableStateOf<PendingSharePayload?>(null) }
+    val currentScreen by viewModel.currentScreen.collectAsState()
+    val pendingSharePayload by viewModel.pendingSharePayload.collectAsState()
+    var savedRoute by rememberSaveable { mutableStateOf("HOME") }
+    var savedEditItemId by rememberSaveable { mutableLongStateOf(0L) }
+
+    val navigateToScreen: (Screen) -> Unit = { target ->
+        savedRoute = when (target) {
+            is Screen.Home -> "HOME"
+            is Screen.NoteEdit -> "NOTE_EDIT"
+            is Screen.TaskEdit -> "TASK_EDIT"
+            is Screen.Settings -> "SETTINGS"
+        }
+        savedEditItemId = when (target) {
+            is Screen.NoteEdit -> target.note?.id ?: 0L
+            is Screen.TaskEdit -> target.taskWithSubtasks?.task?.id ?: 0L
+            else -> 0L
+        }
+        viewModel.navigateTo(target)
+    }
+
+    // Restore active screen after OS process death (on normal rotation/recreation ViewModel already preserves currentScreen)
+    LaunchedEffect(Unit) {
+        if (viewModel.currentScreen.value is Screen.Home && savedRoute != "HOME") {
+            when (savedRoute) {
+                "NOTE_EDIT" -> {
+                    val existing = if (savedEditItemId > 0L) viewModel.getNoteDirect(savedEditItemId) else null
+                    viewModel.navigateTo(Screen.NoteEdit(existing))
+                }
+                "TASK_EDIT" -> {
+                    val existing = if (savedEditItemId > 0L) viewModel.getTaskDirect(savedEditItemId) else null
+                    viewModel.navigateTo(Screen.TaskEdit(existing))
+                }
+                "SETTINGS" -> viewModel.navigateTo(Screen.Settings)
+            }
+        }
+    }
+
     val context = LocalContext.current
     val allTags by viewModel.allTags.collectAsState()
 
@@ -136,7 +159,7 @@ fun MainAppNav(
     // System Back gesture & back button navigation for Settings
     // (NoteEditScreen and TaskEditScreen manage their own auto-saving BackHandler)
     BackHandler(enabled = currentScreen is Screen.Settings) {
-        currentScreen = Screen.Home
+        navigateToScreen(Screen.Home)
     }
 
     // Check & request notification permissions for Android 13+
@@ -145,14 +168,17 @@ fun MainAppNav(
     ) { _ -> }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(350)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val hasPerm = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasPerm) {
-                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (!viewModel.hasCheckedStartupPermissions) {
+            viewModel.hasCheckedStartupPermissions = true
+            kotlinx.coroutines.delay(350)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val hasPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPerm) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
 
@@ -167,7 +193,7 @@ fun MainAppNav(
         // 1. Quick-add from widget
         if (intent.getBooleanExtra("ACTION_QUICK_ADD", false)) {
             intent.removeExtra("ACTION_QUICK_ADD")
-            currentScreen = Screen.TaskEdit(null)
+            navigateToScreen(Screen.TaskEdit(null))
         }
 
         // 2. Android Share sheet (Share link/text to our app -> Quick Metadata & 1-Tap Tag Selection)
@@ -182,10 +208,12 @@ fun MainAppNav(
             // Consume action so configuration changes don't re-trigger
             intent.action = null
             if (sharedText.isNotBlank()) {
-                pendingSharePayload = PendingSharePayload(
-                    sharedText = sharedText,
-                    subject = subject,
-                    sourcePackage = sourcePkg
+                viewModel.setPendingSharePayload(
+                    PendingSharePayload(
+                        sharedText = sharedText,
+                        subject = subject,
+                        sourcePackage = sourcePkg
+                    )
                 )
             }
         }
@@ -200,7 +228,7 @@ fun MainAppNav(
             sourcePackage = activeShare.sourcePackage,
             allTags = allTags,
             onSaveAndContinueBrowsing = { resolvedMetadata, customTitle, selectedTags, targetSubfolderId ->
-                pendingSharePayload = null
+                viewModel.setPendingSharePayload(null)
                 viewModel.saveQuickSharedLinkAndContinue(
                     sharedText = activeShare.sharedText,
                     subject = activeShare.subject,
@@ -215,7 +243,7 @@ fun MainAppNav(
                 )
             },
             onDismiss = {
-                pendingSharePayload = null
+                viewModel.setPendingSharePayload(null)
             }
         )
     }
@@ -229,9 +257,9 @@ fun MainAppNav(
             is Screen.Home -> {
                 HomeScreen(
                     viewModel = viewModel,
-                    onOpenNote = { note -> currentScreen = Screen.NoteEdit(note) },
-                    onOpenTask = { task -> currentScreen = Screen.TaskEdit(task) },
-                    onOpenSettings = { currentScreen = Screen.Settings }
+                    onOpenNote = { note -> navigateToScreen(Screen.NoteEdit(note)) },
+                    onOpenTask = { task -> navigateToScreen(Screen.TaskEdit(task)) },
+                    onOpenSettings = { navigateToScreen(Screen.Settings) }
                 )
             }
 
@@ -254,9 +282,9 @@ fun MainAppNav(
                             isStarred = isStarred,
                             folderIds = folderIds
                         )
-                        currentScreen = Screen.Home
+                        navigateToScreen(Screen.Home)
                     },
-                    onDismiss = { currentScreen = Screen.Home }
+                    onDismiss = { navigateToScreen(Screen.Home) }
                 )
             }
 
@@ -281,16 +309,16 @@ fun MainAppNav(
                             subtasks = subtasks,
                             folderIds = folderIds
                         )
-                        currentScreen = Screen.Home
+                        navigateToScreen(Screen.Home)
                     },
-                    onDismiss = { currentScreen = Screen.Home }
+                    onDismiss = { navigateToScreen(Screen.Home) }
                 )
             }
 
             is Screen.Settings -> {
                 SettingsScreen(
                     viewModel = viewModel,
-                    onBack = { currentScreen = Screen.Home }
+                    onBack = { navigateToScreen(Screen.Home) }
                 )
             }
         }

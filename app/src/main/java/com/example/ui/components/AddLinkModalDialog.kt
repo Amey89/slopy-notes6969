@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,17 +78,17 @@ fun AddLinkModalDialog(
     val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    var inputUrl by remember { mutableStateOf("") }
-    var extractedTitle by remember { mutableStateOf("") }
-    var extractedDescription by remember { mutableStateOf("") }
-    var extractedImageUrl by remember { mutableStateOf("") }
-    var extractedTags by remember { mutableStateOf("link") }
-    var tagSearchQuery by remember { mutableStateOf("") }
-    var selectedSubfolderId by remember { mutableLongStateOf(FolderEntity.CHROME_SUBFOLDER_ID) }
+    var inputUrl by rememberSaveable { mutableStateOf("") }
+    var extractedTitle by rememberSaveable { mutableStateOf("") }
+    var extractedDescription by rememberSaveable { mutableStateOf("") }
+    var extractedImageUrl by rememberSaveable { mutableStateOf("") }
+    var extractedTags by rememberSaveable { mutableStateOf("link") }
+    var tagSearchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedSubfolderId by rememberSaveable { mutableLongStateOf(FolderEntity.CHROME_SUBFOLDER_ID) }
 
     var isFetching by remember { mutableStateOf(false) }
     var detectedMetadata by remember { mutableStateOf<LinkMetadata?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun runExtraction(urlToExtract: String) {
         val cleanUrl = LinkMetadataExtractor.extractUrl(urlToExtract) ?: urlToExtract.trim()

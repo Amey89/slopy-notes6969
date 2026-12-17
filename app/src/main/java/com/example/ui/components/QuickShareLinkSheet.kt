@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,19 +104,19 @@ fun QuickShareLinkSheet(
 
     var resolvedMetadata by remember(sharedText) { mutableStateOf<LinkMetadata?>(null) }
     var isFetchingMetadata by remember(sharedText) { mutableStateOf(true) }
-    var editableTitle by remember(sharedText) { mutableStateOf(LinkMetadataExtractor.decodeHtmlEntities(instantPreview.title)) }
-    var userEditedTitle by remember(sharedText) { mutableStateOf(false) }
-    var selectedSubfolderId by remember(sharedText) { mutableLongStateOf(instantPreview.subfolderId) }
+    var editableTitle by rememberSaveable(sharedText) { mutableStateOf(LinkMetadataExtractor.decodeHtmlEntities(instantPreview.title)) }
+    var userEditedTitle by rememberSaveable(sharedText) { mutableStateOf(false) }
+    var selectedSubfolderId by rememberSaveable(sharedText) { mutableLongStateOf(instantPreview.subfolderId) }
 
     // Default ON: tapping a tag immediately assigns it, saves the link note, and returns to browsing!
-    var autoSaveOnTagSelect by remember { mutableStateOf(true) }
+    var autoSaveOnTagSelect by rememberSaveable { mutableStateOf(true) }
     val selectedTags = remember(sharedText) {
         mutableStateListOf<String>().apply {
             addAll(instantPreview.suggestedTags)
         }
     }
-    var tagSearchQuery by remember { mutableStateOf("") }
-    var customTagInput by remember { mutableStateOf("") }
+    var tagSearchQuery by rememberSaveable { mutableStateOf("") }
+    var customTagInput by rememberSaveable { mutableStateOf("") }
 
     // Fetch full rich metadata immediately on open
     LaunchedEffect(sharedText, subject, sourcePackage) {

@@ -57,10 +57,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -71,6 +77,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -88,6 +95,25 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+
+private val SubTaskListSaver: Saver<List<SubTaskEntity>, Any> = listSaver<List<SubTaskEntity>, Any>(
+    save = { list ->
+        list.flatMap { listOf<Any>(it.id, it.parentTaskId, it.title, it.isCompleted, it.orderIndex) }
+    },
+    restore = { flat ->
+        flat.chunked(5).mapNotNull { chunk ->
+            if (chunk.size == 5) {
+                SubTaskEntity(
+                    id = (chunk[0] as? Number)?.toLong() ?: 0L,
+                    parentTaskId = (chunk[1] as? Number)?.toLong() ?: 0L,
+                    title = chunk[2] as? String ?: "",
+                    isCompleted = chunk[3] as? Boolean ?: false,
+                    orderIndex = (chunk[4] as? Number)?.toInt() ?: 0
+                )
+            } else null
+        }
+    }
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -112,21 +138,28 @@ fun TaskEditScreen(
     val context = LocalContext.current
     val task = initialTaskWithSubtasks?.task
 
-    var title by remember { mutableStateOf(task?.title ?: "") }
-    var description by remember { mutableStateOf(task?.description ?: "") }
-    var priority by remember { mutableStateOf(task?.priority ?: 1) } // 0: Low, 1: Medium, 2: High
-    var isStarred by remember { mutableStateOf(task?.isStarred ?: false) }
+    var title by rememberSaveable { mutableStateOf(task?.title ?: "") }
+    var description by rememberSaveable { mutableStateOf(task?.description ?: "") }
+    var priority by rememberSaveable { mutableIntStateOf(task?.priority ?: 1) } // 0: Low, 1: Medium, 2: High
+    var isStarred by rememberSaveable { mutableStateOf(task?.isStarred ?: false) }
 
-    var selectedFolderIds by remember {
+    var selectedFolderIds by rememberSaveable(
+        stateSaver = Saver<Set<Long>, LongArray>(
+            save = { it.toLongArray() },
+            restore = { it.toSet() }
+        )
+    ) {
         mutableStateOf(
             if (task?.folderId != null) setOf(task.folderId)
             else if (defaultFolderId != null) setOf(defaultFolderId)
             else emptySet()
         )
     }
+    var foldersLoaded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(task?.id) {
-        if (task != null && viewModel != null) {
+        if (!foldersLoaded && task != null && viewModel != null) {
+            foldersLoaded = true
             val crossRefIds = viewModel.getFolderIdsForTask(task.id)
             if (crossRefIds.isNotEmpty()) {
                 selectedFolderIds = (selectedFolderIds + crossRefIds).toSet()
@@ -134,17 +167,20 @@ fun TaskEditScreen(
         }
     }
 
-    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showCreateFolderDialog by rememberSaveable { mutableStateOf(false) }
     val taskFolders = remember(allFolders) {
         allFolders.filter { it.folderType == "TASK" || it.folderType == "ALL" }
     }
 
-    var reminderEnabled by remember { mutableStateOf(task?.reminderEnabled ?: false) }
-    var reminderTime by remember {
-        mutableStateOf(task?.reminderTime ?: (System.currentTimeMillis() + 60 * 60 * 1000L))
+    var reminderEnabled by rememberSaveable { mutableStateOf(task?.reminderEnabled ?: false) }
+    var reminderTime by rememberSaveable {
+        mutableLongStateOf(task?.reminderTime ?: (System.currentTimeMillis() + 60 * 60 * 1000L))
     }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
+    var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
 
-    var subtasks by remember {
+    var subtasks by rememberSaveable(stateSaver = SubTaskListSaver) {
         mutableStateOf(initialTaskWithSubtasks?.subtasks ?: emptyList())
     }
 
@@ -198,6 +234,66 @@ fun TaskEditScreen(
                 viewModel?.createFolder(name = name, folderType = folderType, colorIndex = colorIdx)
             }
         )
+    }
+
+    if (showDatePicker) {
+        DisposableEffect(Unit) {
+            val cal = Calendar.getInstance().apply { timeInMillis = reminderTime }
+            val dialog = DatePickerDialog(
+                context,
+                { _, y, m, d ->
+                    val updated = Calendar.getInstance().apply {
+                        timeInMillis = reminderTime
+                        set(Calendar.YEAR, y)
+                        set(Calendar.MONTH, m)
+                        set(Calendar.DAY_OF_MONTH, d)
+                    }
+                    reminderTime = updated.timeInMillis
+                    showDatePicker = false
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)
+            )
+            dialog.setOnCancelListener { showDatePicker = false }
+            dialog.setOnDismissListener { showDatePicker = false }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.setOnCancelListener(null)
+                if (dialog.isShowing) dialog.dismiss()
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        DisposableEffect(Unit) {
+            val cal = Calendar.getInstance().apply { timeInMillis = reminderTime }
+            val dialog = TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    val updated = Calendar.getInstance().apply {
+                        timeInMillis = reminderTime
+                        set(Calendar.HOUR_OF_DAY, hourOfDay)
+                        set(Calendar.MINUTE, minute)
+                        set(Calendar.SECOND, 0)
+                    }
+                    reminderTime = updated.timeInMillis
+                    showTimePicker = false
+                },
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE),
+                false
+            )
+            dialog.setOnCancelListener { showTimePicker = false }
+            dialog.setOnDismissListener { showTimePicker = false }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.setOnCancelListener(null)
+                if (dialog.isShowing) dialog.dismiss()
+            }
+        }
     }
 
     Scaffold(
@@ -271,11 +367,14 @@ fun TaskEditScreen(
             val keyboardController = LocalSoftwareKeyboardController.current
 
             LaunchedEffect(Unit) {
-                delay(100)
-                try {
-                    titleFocusRequester.requestFocus()
-                    keyboardController?.show()
-                } catch (_: Exception) {
+                if (!hasRequestedInitialFocus) {
+                    hasRequestedInitialFocus = true
+                    delay(100)
+                    try {
+                        titleFocusRequester.requestFocus()
+                        keyboardController?.show()
+                    } catch (_: Exception) {
+                    }
                 }
             }
 
@@ -392,7 +491,10 @@ fun TaskEditScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -427,6 +529,7 @@ fun TaskEditScreen(
                         Switch(
                             checked = reminderEnabled,
                             onCheckedChange = { reminderEnabled = it },
+                            modifier = Modifier.testTag("task_reminder_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = MaterialTheme.colorScheme.primary,
                                 checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
@@ -504,21 +607,7 @@ fun TaskEditScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    val cal = Calendar.getInstance().apply { timeInMillis = reminderTime }
-                                    DatePickerDialog(
-                                        context,
-                                        { _, y, m, d ->
-                                            cal.set(Calendar.YEAR, y)
-                                            cal.set(Calendar.MONTH, m)
-                                            cal.set(Calendar.DAY_OF_MONTH, d)
-                                            reminderTime = cal.timeInMillis
-                                        },
-                                        cal.get(Calendar.YEAR),
-                                        cal.get(Calendar.MONTH),
-                                        cal.get(Calendar.DAY_OF_MONTH)
-                                    ).show()
-                                },
+                                onClick = { showDatePicker = true },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -528,20 +617,7 @@ fun TaskEditScreen(
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    val cal = Calendar.getInstance().apply { timeInMillis = reminderTime }
-                                    TimePickerDialog(
-                                        context,
-                                        { _, hourOfDay, minute ->
-                                            cal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                                            cal.set(Calendar.MINUTE, minute)
-                                            reminderTime = cal.timeInMillis
-                                        },
-                                        cal.get(Calendar.HOUR_OF_DAY),
-                                        cal.get(Calendar.MINUTE),
-                                        false
-                                    ).show()
-                                },
+                                onClick = { showTimePicker = true },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {

@@ -39,3 +39,17 @@ data class TaskUiItem(
     val subtaskSummary: String,
     val subtaskProgress: Float
 )
+
+sealed interface Screen {
+    data object Home : Screen
+    data class NoteEdit(val note: NoteEntity?) : Screen
+    data class TaskEdit(val taskWithSubtasks: TaskWithSubtasks?) : Screen
+    data object Settings : Screen
+}
+
+data class PendingSharePayload(
+    val sharedText: String,
+    val subject: String?,
+    val sourcePackage: String?
+)
+

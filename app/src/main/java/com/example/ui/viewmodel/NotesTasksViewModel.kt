@@ -25,6 +25,8 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import androidx.compose.ui.graphics.Color
 import com.example.ui.components.AppDateFormatter
 import com.example.ui.model.NoteUiItem
+import com.example.ui.model.PendingSharePayload
+import com.example.ui.model.Screen
 import com.example.ui.model.TaskUiItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +50,24 @@ class NotesTasksViewModel(application: Application) : AndroidViewModel(applicati
 
     private val repository = (application as NotesTasksApp).repository
     private val prefs = application.getSharedPreferences("app_settings_prefs", Context.MODE_PRIVATE)
+
+    // Active Navigation Screen & Share Sheet state (survives configuration changes & Activity recreation)
+    private val _currentScreen = MutableStateFlow<Screen>(Screen.Home)
+    val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
+
+    fun navigateTo(screen: Screen) {
+        _currentScreen.value = screen
+    }
+
+    private val _pendingSharePayload = MutableStateFlow<PendingSharePayload?>(null)
+    val pendingSharePayload: StateFlow<PendingSharePayload?> = _pendingSharePayload.asStateFlow()
+
+    fun setPendingSharePayload(payload: PendingSharePayload?) {
+        _pendingSharePayload.value = payload
+    }
+
+    var hasCheckedStartupPermissions: Boolean = false
+    private var hasPerformedInitialAutoSync: Boolean = false
 
     // Dark Mode: 0 = System, 1 = Light, 2 = Dark
     private val _darkModeSetting = MutableStateFlow(prefs.getInt("pref_dark_mode", 0))
@@ -874,6 +894,8 @@ class NotesTasksViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun checkAndPerformDriveAutoSync() {
+        if (hasPerformedInitialAutoSync) return
+        hasPerformedInitialAutoSync = true
         viewModelScope.launch {
             if (googleDriveSyncManager.isConnected() && googleDriveSyncManager.autoSyncOnOpen.value) {
                 try {

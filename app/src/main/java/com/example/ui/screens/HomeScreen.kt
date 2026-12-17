@@ -74,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,15 +159,18 @@ fun HomeScreen(
     val folderTasksCountMap by viewModel.folderTasksCountMap.collectAsState()
     val subfoldersMap by viewModel.subfoldersMap.collectAsState()
 
-    var showActionSheet by remember { mutableStateOf(false) }
-    var showCreateTagDialog by remember { mutableStateOf(false) }
-    var showAddLinkDialog by remember { mutableStateOf(false) }
+    var showActionSheet by rememberSaveable { mutableStateOf(false) }
+    var showCreateTagDialog by rememberSaveable { mutableStateOf(false) }
+    var showAddLinkDialog by rememberSaveable { mutableStateOf(false) }
 
-    // Folder Dialog States
-    var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var createFolderParent by remember { mutableStateOf<FolderEntity?>(null) }
-    var folderToRename by remember { mutableStateOf<FolderEntity?>(null) }
-    var folderToDelete by remember { mutableStateOf<FolderEntity?>(null) }
+    // Folder Dialog States (stored by ID so they survive Activity recreation safely)
+    var showCreateFolderDialog by rememberSaveable { mutableStateOf(false) }
+    var createFolderParentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var folderToRenameId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var folderToDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val createFolderParent = createFolderParentId?.let { id -> allFolders.find { it.id == id } }
+    val folderToRename = folderToRenameId?.let { id -> allFolders.find { it.id == id } }
+    val folderToDelete = folderToDeleteId?.let { id -> allFolders.find { it.id == id } }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -198,15 +202,15 @@ fun HomeScreen(
                 onSelectFilter = { filter -> viewModel.setActiveFilter(filter) },
                 onSelectTag = { tag -> viewModel.setSelectedTagFilter(tag) },
                 onCreateRootFolder = {
-                    createFolderParent = null
+                    createFolderParentId = null
                     showCreateFolderDialog = true
                 },
                 onCreateSubfolder = { parent ->
-                    createFolderParent = parent
+                    createFolderParentId = parent.id
                     showCreateFolderDialog = true
                 },
-                onRenameFolder = { folder -> folderToRename = folder },
-                onDeleteFolder = { folder -> folderToDelete = folder },
+                onRenameFolder = { folder -> folderToRenameId = folder.id },
+                onDeleteFolder = { folder -> folderToDeleteId = folder.id },
                 onCreateNewNote = { onOpenNote(null) },
                 onCreateNewTask = { onOpenTask(null) },
                 onCreateNewTag = { showCreateTagDialog = true },
@@ -1037,7 +1041,7 @@ fun HomeScreen(
                     subtitle = "Organize notes and tasks hierarchically",
                     onClick = {
                         showActionSheet = false
-                        createFolderParent = selectedFolder
+                        createFolderParentId = selectedFolder?.id
                         showCreateFolderDialog = true
                     }
                 )
@@ -1097,17 +1101,17 @@ fun HomeScreen(
             defaultFolderType = if (activeFilter == SearchFilter.TASKS || activeFilter == SearchFilter.REMINDERS) "TASK" else "NOTE",
             onDismiss = {
                 showCreateFolderDialog = false
-                createFolderParent = null
+                createFolderParentId = null
             },
             onConfirm = { name, folderType, colorIdx ->
                 viewModel.createFolder(
                     name = name,
                     folderType = folderType,
-                    parentFolderId = createFolderParent?.id,
+                    parentFolderId = createFolderParentId,
                     colorIndex = colorIdx
                 )
                 showCreateFolderDialog = false
-                createFolderParent = null
+                createFolderParentId = null
             }
         )
     }
@@ -1115,11 +1119,11 @@ fun HomeScreen(
     // Dialog: Rename Folder
     if (folderToRename != null) {
         RenameFolderDialog(
-            folder = folderToRename!!,
-            onDismiss = { folderToRename = null },
+            folder = folderToRename,
+            onDismiss = { folderToRenameId = null },
             onConfirm = { newName ->
-                viewModel.updateFolder(folderToRename!!.copy(name = newName))
-                folderToRename = null
+                viewModel.updateFolder(folderToRename.copy(name = newName))
+                folderToRenameId = null
             }
         )
     }
@@ -1127,18 +1131,18 @@ fun HomeScreen(
     // Dialog: Delete Folder
     if (folderToDelete != null) {
         AlertDialog(
-            onDismissRequest = { folderToDelete = null },
+            onDismissRequest = { folderToDeleteId = null },
             title = { Text("Delete Folder?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Are you sure you want to delete '${folderToDelete?.name}'? Notes and tasks inside will remain safe and be moved to root."
+                    "Are you sure you want to delete '${folderToDelete.name}'? Notes and tasks inside will remain safe and be moved to root."
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteFolder(folderToDelete!!.id)
-                        folderToDelete = null
+                        viewModel.deleteFolder(folderToDelete.id)
+                        folderToDeleteId = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.height(48.dp),
@@ -1149,7 +1153,7 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { folderToDelete = null },
+                    onClick = { folderToDeleteId = null },
                     modifier = Modifier.height(48.dp)
                 ) {
                     Text("Cancel")
